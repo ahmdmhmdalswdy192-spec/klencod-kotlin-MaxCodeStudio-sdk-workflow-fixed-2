@@ -17,6 +17,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -78,14 +81,50 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Configure Android SDK and install packages
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK directory not found at: $SDK_ROOT" >&2
+            exit 1
+          fi
+
+          SDKMANAGER_BIN=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER_BIN="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "$SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" ]; then
+            SDKMANAGER_BIN="$SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager"
+          else
+            FOUND_SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$FOUND_SDKMANAGER" ] && [ -x "$FOUND_SDKMANAGER" ]; then
+              SDKMANAGER_BIN="$FOUND_SDKMANAGER"
+            fi
+          fi
+
+          if [ -z "$SDKMANAGER_BIN" ]; then
+            echo "sdkmanager binary not found under $SDK_ROOT/cmdline-tools" >&2
+            exit 1
+          fi
+
+          mkdir -p "$SDK_ROOT/licenses"
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+
+          if [ -f "${{ steps.project.outputs.path }}/local.properties" ]; then
+            if grep -q '^sdk\.dir=' "${{ steps.project.outputs.path }}/local.properties"; then
+              sed -i "s|^sdk\.dir=.*|sdk.dir=$SDK_ROOT|" "${{ steps.project.outputs.path }}/local.properties"
+            else
+              printf '\nsdk.dir=%s\n' "$SDK_ROOT" >> "${{ steps.project.outputs.path }}/local.properties"
+            fi
+          else
+            printf 'sdk.dir=%s\n' "$SDK_ROOT" > "${{ steps.project.outputs.path }}/local.properties"
+          fi
 
       - name: Set up Gradle when wrapper is absent
         uses: gradle/actions/setup-gradle@v4
