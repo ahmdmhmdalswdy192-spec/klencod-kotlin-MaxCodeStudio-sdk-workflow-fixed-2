@@ -113,8 +113,25 @@ jobs:
           fi
 
           mkdir -p "$SDK_ROOT/licenses"
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+
+          set +e
+          (while true; do printf 'y\n'; sleep 0.1; done) | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1
+          (while true; do printf 'y\n'; sleep 0.1; done) | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+          SDK_EXIT=$?
+          set -e
+
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ]; then
+            echo "Failed to ensure platforms;android-35 (sdkmanager exit code: $SDK_EXIT)" >&2
+            exit 1
+          fi
+
+          if [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            echo "build-tools;35.0.0 not present after install; checking available build-tools..."
+            ls -la "$SDK_ROOT/build-tools" || true
+            if [ "$SDK_EXIT" -ne 0 ]; then
+              exit "$SDK_EXIT"
+            fi
+          fi
 
           if [ -f "${{ steps.project.outputs.path }}/local.properties" ]; then
             if grep -q '^sdk\.dir=' "${{ steps.project.outputs.path }}/local.properties"; then
